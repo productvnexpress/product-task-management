@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
 import { TaskItem, TaskStatus, ProjectItem, MemberItem, TeamType, PriorityLevel, TaskLogItem, FolderItem } from '../types';
 import { formatLogTimestamp, addManualLog, deduplicateTaskLogs } from '../utils/taskLogUtils';
 import { formatMemberWithPhone, formatMemberNameOnly, formatDateWithEnDay } from '../utils/formatters';
@@ -60,6 +60,7 @@ import {
   calculateNextCycleDate,
 } from '../services/recurringTaskService';
 import { RecurringRuleConfig, RecurrenceFrequency, RecurrenceEndType } from '../types';
+import { OverlayShell, useEscapeToClose } from './OverlayShell';
 import { MentionCommentInput } from './MentionCommentInput';
 import { renderCommentWithMentions } from '../utils/mentionUtils';
 import { isValidUrl, normalizeUrl } from '../utils/urlValidator';
@@ -550,18 +551,25 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (userCanEdit && activeDrawerTab === 'details') handleSaveRef.current();
-        return;
       }
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (isDeletingRuleConfirmOpen) return setIsDeletingRuleConfirmOpen(false);
-      if (isEditingRuleModalOpen) return setIsEditingRuleModalOpen(false);
-      if (isDeleteTaskModalOpen) return setIsDeleteTaskModalOpen(false);
-      if (showAdminDateDialog) return setShowAdminDateDialog(false);
-      onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, userCanEdit, activeDrawerTab, isDeletingRuleConfirmOpen, isEditingRuleModalOpen, isDeleteTaskModalOpen, showAdminDateDialog, onClose]);
+  }, [isOpen, userCanEdit, activeDrawerTab]);
+  useEscapeToClose(isOpen, onClose);
+  useEscapeToClose(isOpen && showAdminDateDialog, () => setShowAdminDateDialog(false));
+  useEscapeToClose(isOpen && isDeleteTaskModalOpen, () => setIsDeleteTaskModalOpen(false));
+  useEscapeToClose(isOpen && isEditingRuleModalOpen, () => setIsEditingRuleModalOpen(false));
+  useEscapeToClose(isOpen && isDeletingRuleConfirmOpen, () => setIsDeletingRuleConfirmOpen(false));
+
+  // Đóng drawer thì đóng luôn các hộp thoại con, tránh lần mở sau hiện lại hộp thoại cũ
+  useEffect(() => {
+    if (isOpen) return;
+    setShowAdminDateDialog(false);
+    setIsDeleteTaskModalOpen(false);
+    setIsEditingRuleModalOpen(false);
+    setIsDeletingRuleConfirmOpen(false);
+  }, [isOpen]);
 
   const [isCopied, setIsCopied] = useState(false);
 
@@ -582,25 +590,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   return (
     <AnimatePresence>
       {isOpen && task && (
-        <div className="fixed inset-0 z-50 flex justify-end overflow-hidden">
-          {/* Backdrop overlay */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="fixed inset-0 bg-black/40 backdrop-blur-xs"
-            onClick={onClose}
-          />
-
-          {/* Drawer Panel */}
-          <motion.div
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 30, stiffness: 300, mass: 0.8 }}
-            className="relative z-10 w-full max-w-xl bg-surface h-full shadow-sheet flex flex-col border-l border-line overflow-hidden"
-          >
+        <OverlayShell
+          key="task-drawer"
+          onClose={onClose}
+          label="Chi tiết công việc"
+          className="w-full max-w-xl h-full border-l border-line"
+        >
             {/* Drawer Header */}
         <div className="p-4 md:p-5 border-b border-line bg-surface-100 space-y-3">
           <div className="flex items-center justify-between">
@@ -1899,8 +1894,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </div>
           </div>
         )}
-          </motion.div>
-        </div>
+        </OverlayShell>
       )}
     </AnimatePresence>
   );

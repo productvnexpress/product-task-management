@@ -18,6 +18,7 @@ import {
   Megaphone,
   CheckCircle2,
 } from './vds/icons';
+import { useEscapeToClose } from './OverlayShell';
 
 interface AdminSendMessageModalProps {
   isOpen: boolean;
@@ -66,6 +67,8 @@ export const AdminSendMessageModal: React.FC<AdminSendMessageModalProps> = ({
       setIsSending(false);
     }
   }, [isOpen, initialRecipientName, members]);
+
+  useEscapeToClose(isOpen, onClose);
 
   if (!isOpen) return null;
 

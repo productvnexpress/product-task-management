@@ -4,7 +4,8 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import { OverlayShell, useEscapeToClose } from './OverlayShell';
 import {
   ProjectItem,
   ProjectStatus,
@@ -424,21 +425,8 @@ export const ProjectDetailsDrawer: React.FC<ProjectDetailsDrawerProps> = ({
   }, [project, isOpen, isCreateMode, members, activeProductMember, currentAuthUser, folders]);
 
   // Handle ESC key press to close modal or drawer
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isHistoryOpen) {
-          setIsHistoryOpen(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
-    }
-  }, [isOpen, isHistoryOpen, onClose]);
+  useEscapeToClose(isOpen, onClose);
+  useEscapeToClose(isOpen && isHistoryOpen, () => setIsHistoryOpen(false));
 
   // Reset form to current project prop values
   const handleCancelEdit = () => {
@@ -1307,31 +1295,12 @@ export const ProjectDetailsDrawer: React.FC<ProjectDetailsDrawerProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (project || isCreateMode) && (
-        <motion.div
+        <OverlayShell
           key="project-drawer"
-          initial={{ opacity: 1 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 1, transition: { duration: 0.25 } }}
-          className="fixed inset-0 z-50 flex justify-end overflow-hidden"
+          onClose={onClose}
+          label={isCreateMode ? 'Tạo dự án' : 'Chi tiết dự án'}
+          className="w-full max-w-[800px] h-full border-l border-line"
         >
-          {/* Background overlay click to close */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="fixed inset-0 bg-black/40 backdrop-blur-xs"
-            onClick={onClose}
-          />
-
-          {/* Right Sidebar Drawer Content - Max Width 800px */}
-          <motion.div
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 30, stiffness: 300, mass: 0.8 }}
-            className="relative z-10 bg-surface w-full max-w-[800px] h-full shadow-sheet flex flex-col border-l border-line overflow-hidden"
-          >
             {/* Drawer Header */}
         <div className="px-5 py-3.5 bg-surface-100 border-b border-line flex items-center justify-between gap-3 shrink-0">
           {/* Bên trái: Tên dự án và icon History xem lịch sử điều chỉnh */}
@@ -1923,7 +1892,8 @@ export const ProjectDetailsDrawer: React.FC<ProjectDetailsDrawerProps> = ({
                           if (e.key === 'Enter' && poSearchQuery.trim()) {
                             e.preventDefault();
                             handleAddPo(poSearchQuery.trim());
-                          } else if (e.key === 'Escape') {
+                          } else if (e.key === 'Escape' && isPoDropdownOpen) {
+                            e.preventDefault();
                             setIsPoDropdownOpen(false);
                           }
                         }}
@@ -2752,8 +2722,7 @@ export const ProjectDetailsDrawer: React.FC<ProjectDetailsDrawerProps> = ({
               onAddManualLog={handleAddManualProjectLog}
             />
           )}
-        </motion.div>
-        </motion.div>
+        </OverlayShell>
       )}
     </AnimatePresence>
   );

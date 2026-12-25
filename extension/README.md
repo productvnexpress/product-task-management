@@ -17,6 +17,8 @@ Tiện ích mở rộng Google Chrome giúp nhân sự Ban Sản phẩm - Công 
 
 ## 2. Hướng dẫn cài đặt & Cập nhật (Dành cho thành viên team)
 
+> **Bản 1.0.2 (25/11/2026)**: chuyển sang cơ sở dữ liệu mới. Bản 1.0.1 trở về trước không còn nhận thông báo mới, cần lấy code mới và bấm **Reload (🔄)**. Kiểm tra số phiên bản trên thẻ extension trong `chrome://extensions`.
+
 1. Mở trình duyệt Google Chrome, truy cập vào đường dẫn:
    ```
    chrome://extensions

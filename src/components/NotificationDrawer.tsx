@@ -4,7 +4,8 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import { OverlayShell, useEscapeToClose } from './OverlayShell';
 import {
   Bell,
   BellRing,
@@ -100,15 +101,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   }, [isOpen]);
 
   // Đóng khi bấm phím ESC
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useEscapeToClose(isOpen, onClose);
 
   const activeSourceList = useMemo(() => {
     const raw =
@@ -206,24 +199,12 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
-          {/* Backdrop mờ */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/40 backdrop-blur-2xs transition-opacity cursor-pointer"
-          />
-
-          {/* Right Sidebar Drawer Panel */}
-          <motion.div
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 30, stiffness: 300, mass: 0.8 }}
-            className="relative z-10 bg-surface w-full max-w-[440px] sm:max-w-[480px] h-full shadow-sheet flex flex-col border-l border-line overflow-hidden"
-          >
+        <OverlayShell
+          key="notification-drawer"
+          onClose={onClose}
+          label="Thông báo"
+          className="w-full max-w-[440px] sm:max-w-[480px] h-full border-l border-line"
+        >
             {/* Drawer Header */}
             <div className="px-5 py-4 bg-surface-100 border-b border-line flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
@@ -469,8 +450,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 Nhấp vào thông báo để mở chi tiết công việc tương ứng
               </span>
             </div>
-          </motion.div>
-        </div>
+        </OverlayShell>
       )}
     </AnimatePresence>
   );

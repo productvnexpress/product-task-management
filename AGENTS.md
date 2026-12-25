@@ -25,6 +25,7 @@
    - [4.20. Connector Claude (MCP Server)](#420-connector-claude-mcp-server)
    - [4.19. Phân tích Hiệu quả Team (Team Performance Analysis)](#419-phân-tích-hiệu-quả-team-team-performance-analysis)
    - [4.21. Ước lượng thời gian & Gợi ý việc tiếp theo](#421-ước-lượng-thời-gian--gợi-ý-việc-tiếp-theo-estimate--next-task-suggestions)
+   - [4.22. Tải & Lưu công việc](#422-tải--lưu-công-việc-task-loading--save-queue)
 
 ---
 
@@ -731,6 +732,10 @@ Cung cấp bộ khung sườn tiêu chuẩn hóa 5 giai đoạn cho toàn bộ t
   - `animate={{ opacity: 1, y: 0 }}`
   - `transition={{ duration: 0.15, ease: 'easeOut' }}`.
 
+- **Khung dùng chung `OverlayShell` (`src/components/OverlayShell.tsx`)**: mọi Drawer và Modal có hoạt họa dùng khung này, đặt trực tiếp trong `<AnimatePresence>`, không tự dựng lớp nền và không dùng `exit` bên trong.
+  - Bấm đóng là lớp phủ nhả chuột ngay (`pointer-events: none`); khung trượt ra trong 180ms rồi được gỡ theo hẹn giờ, không chờ hoạt họa chạy xong.
+  - `Esc` xử lý bằng `useEscapeToClose`: chỉ đóng lớp mở sau cùng.
+
 #### 2. Quy chuẩn Hộp thoại Pop-up & Modal (`StandupModal`, `ProjectHistoryModal`)
 - **Lớp nền mờ (Backdrop Overlay)**: `initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease: 'easeOut' }}`.
 - **Thân Hộp thoại (Dialog Card)**:
@@ -1048,6 +1053,7 @@ Tại danh sách dự án thuộc Left Sidebar:
 3. **Cơ chế Đồng bộ & Trình duyệt (HTML5 History API & Popstate)**:
    - Đồng bộ 2 chiều mượt mà giữa URL trên trình duyệt và trạng thái ứng dụng bằng `window.history.pushState` / `replaceState` mà không reload trang.
    - Hỗ trợ đầy đủ phím điều hướng **Quay lại (Back)** và **Tiến tới (Forward)** của trình duyệt thông qua lắng nghe sự kiện `popstate`.
+   - Đóng popup hoặc chuyển sang popup khác thì thay mục lịch sử hiện tại (`replaceState`), để nút Back không bật lại popup vừa đóng.
    - Cấu hình rewrites SPA toàn diện trên Vercel (`vercel.json`) đảm bảo không bị lỗi 404 khi truy cập trực tiếp từ link chia sẻ.
 4. **Nút Sao chép Liên kết 1-Click (Quick Share)**:
    - Tích hợp nút **"Sao chép link"** (icon `Share2`) trực tiếp trên Header của `TaskDetailDrawer` và `ProjectDetailsDrawer`.
@@ -1207,6 +1213,20 @@ Claude thêm, cập nhật, xem công việc thẳng trong WMS qua máy chủ MC
      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
    );
    ALTER TABLE public.ai_suggestion_log ENABLE ROW LEVEL SECURITY; -- không tạo policy: chỉ service key truy cập
+   ```
+
+---
+
+### 4.22. Tải & Lưu công việc (Task Loading & Save Queue)
+1. **Tải đủ công việc (`wmsDataService.fetchTaskRows`)**: Supabase giới hạn số dòng mỗi lượt (Max rows). Tải theo trang 1.000 dòng, lật trang theo `id`, tới khi đủ tổng số. Không tải bảng `tasks` bằng một lượt duy nhất.
+2. **Lưu qua hàng đợi (`src/services/taskSaveQueue.ts`)**: mọi thao tác tạo, sửa, đổi trạng thái công việc đi qua `commitTaskChange` hoặc `taskQueue.enqueue`, không gọi thẳng `wmsDataService.saveTask`.
+   - Mỗi việc chỉ có một lượt ghi tại một thời điểm. Ghi hỏng thì thử lại sau 1 giây và 3 giây.
+   - Dữ liệu tải lại (Realtime, chu kỳ 3 giờ) không ghi đè thay đổi chưa lưu xong.
+   - Hết lượt thử: hiện `SaveErrorToast` kèm nút `Thử lại`, giữ tới khi lưu xong. Có mạng trở lại thì tự thử lại. Đóng tab khi chưa lưu xong thì trình duyệt cảnh báo.
+   - Xoá hỏng: việc hiện lại kèm thông báo `Chưa xoá được`.
+3. **Cơ sở dữ liệu** (`docs/sql/2026-12-tasks-completed-at.sql`):
+   ```sql
+   ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
    ```
 
 ---

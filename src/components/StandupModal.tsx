@@ -4,7 +4,8 @@
  */
 
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import { OverlayShell, useEscapeToClose } from './OverlayShell';
 import { TaskItem, TeamType } from '../types';
 import { X, Copy, Check, FileText } from './vds/icons';
 import { formatDateShort } from '../utils/formatters';
@@ -80,6 +81,8 @@ export const StandupModal: React.FC<StandupModalProps> = ({
     return report;
   };
 
+  useEscapeToClose(isOpen, onClose);
+
   const reportContent = generateReportText();
 
   const handleCopy = () => {
@@ -91,25 +94,13 @@ export const StandupModal: React.FC<StandupModalProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-hidden">
-          {/* Backdrop overlay */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="fixed inset-0 bg-black/40 backdrop-blur-xs"
-            onClick={onClose}
-          />
-
-          {/* Modal Dialog Content */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 8 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 bg-surface w-full max-w-2xl rounded-vds-lg border border-line shadow-sheet overflow-hidden flex flex-col max-h-[90vh]"
-          >
+        <OverlayShell
+          key="standup"
+          placement="center"
+          onClose={onClose}
+          label="Báo cáo Standup"
+          className="w-full max-w-2xl rounded-vds-lg border border-line max-h-[90vh]"
+        >
             {/* Modal Header */}
             <div className="p-5 bg-surface-100 border-b border-line flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -178,8 +169,7 @@ export const StandupModal: React.FC<StandupModalProps> = ({
                 )}
               </button>
             </div>
-          </motion.div>
-        </div>
+        </OverlayShell>
       )}
     </AnimatePresence>
   );

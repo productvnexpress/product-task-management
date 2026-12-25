@@ -26,6 +26,11 @@ import {
   saveFoldersToStorage,
 } from '../utils/folderUtils';
 
+const TASK_PAGE_SIZE = 1000;
+
+/** Cột tuỳ chọn của bảng tasks mà cơ sở dữ liệu báo chưa có; nhớ lại để các lượt lưu sau không hỏng lượt đầu. */
+const missingTaskColumns = new Set<string>();
+
 export const wmsDataService = {
   // ==========================================
   // 0. THƯ MỤC (FOLDERS)
@@ -477,18 +482,38 @@ export const wmsDataService = {
   // ==========================================
   // 3. CÔNG VIỆC (TASKS & AUDIT LOGS)
   // ==========================================
-  async fetchTasks(): Promise<TaskItem[]> {
-    const { data, error } = await supabase
-      .from('tasks')
-      .select('*, logs:task_logs(*)')
-      .order('due_date', { ascending: true });
-
-    if (error) {
-      console.error('Lỗi khi tải tasks từ Supabase:', error);
-      throw error;
+  /**
+   * Tải đủ công việc theo từng trang. Supabase giới hạn số dòng mỗi lượt (Max rows, mặc định 1.000),
+   * tải một lượt sẽ mất các việc có hạn mới nhất. Lật trang theo `id` để không sót khi có người
+   * thêm, xoá việc giữa hai trang.
+   */
+  async fetchTaskRows(): Promise<any[]> {
+    const rows: any[] = [];
+    let total = Infinity;
+    while (rows.length < total) {
+      let query = supabase
+        .from('tasks')
+        .select('*, logs:task_logs(*)', rows.length === 0 ? { count: 'exact' } : undefined)
+        .order('id', { ascending: true })
+        .limit(TASK_PAGE_SIZE);
+      if (rows.length > 0) query = query.gt('id', rows[rows.length - 1].id);
+      const { data, error, count } = await query;
+      if (error) {
+        console.error('Lỗi khi tải tasks từ Supabase:', error);
+        throw error;
+      }
+      if (!data || data.length === 0) break;
+      if (rows.length === 0 && typeof count === 'number') total = count;
+      rows.push(...data);
     }
+    const dueKey = (t: any) => t.due_date || '9999-12-31';
+    return rows.sort((x, y) => (dueKey(x) < dueKey(y) ? -1 : dueKey(x) > dueKey(y) ? 1 : 0));
+  },
 
-    return (data || []).map((t: any) => {
+  async fetchTasks(): Promise<TaskItem[]> {
+    const data = await this.fetchTaskRows();
+
+    return data.map((t: any) => {
       const sortedLogs: TaskLogItem[] = (t.logs || [])
         .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
         .map((l: any) => ({
@@ -590,6 +615,8 @@ export const wmsDataService = {
       updated_at: new Date().toISOString(),
     };
 
+    missingTaskColumns.forEach((c) => delete taskPayload[c]);
+
     let { error: taskErr } = await supabase.from('tasks').upsert(taskPayload, { onConflict: 'id' });
     // Cột tuỳ chọn mà cơ sở dữ liệu chưa có: bỏ đúng cột bị báo thiếu rồi ghi lại, không làm mất các trường khác.
     const optionalCols = ['estimate_minutes', 'completed_at'];
@@ -599,6 +626,7 @@ export const wmsDataService = {
         ? optionalCols.find((c) => c in taskPayload && taskErr!.message?.includes(c))
         : undefined;
       if (!missing) break;
+      missingTaskColumns.add(missing);
       delete taskPayload[missing];
       taskErr = (await supabase.from('tasks').upsert(taskPayload, { onConflict: 'id' })).error;
     }
@@ -639,18 +667,20 @@ export const wmsDataService = {
     if (taskErr) throw taskErr;
 
     // 2. Lưu log thay đổi nếu có
-    if (newLog) {
-      const { error: logErr } = await supabase.from('task_logs').upsert({
-        id: newLog.id || `log-${Date.now()}`,
-        task_id: task.id,
-        author: newLog.author,
-        action: newLog.action,
-        changes: newLog.changes || [],
-        note: newLog.note || null,
-        created_at: newLog.timestamp || new Date().toISOString(),
-      }, { onConflict: 'id' });
-      if (logErr) console.error('Lỗi khi lưu task log:', logErr);
-    }
+    if (newLog) await this.saveTaskLog(task.id, newLog);
+  },
+
+  async saveTaskLog(taskId: string, log: TaskLogItem): Promise<void> {
+    const { error } = await supabase.from('task_logs').upsert({
+      id: log.id || `log-${Date.now()}`,
+      task_id: taskId,
+      author: log.author,
+      action: log.action,
+      changes: log.changes || [],
+      note: log.note || null,
+      created_at: log.timestamp || new Date().toISOString(),
+    }, { onConflict: 'id' });
+    if (error) throw error;
   },
 
   async deleteTask(taskId: string, trashItem: TrashItem): Promise<void> {

@@ -45,6 +45,8 @@ import { MobileQuickAddDrawer } from './components/MobileQuickAddDrawer';
 import { CommandPalette, PaletteCommand } from './components/CommandPalette';
 import { MobileTabBar } from './components/MobileTabBar';
 import { UndoToast, UndoToastState } from './components/UndoToast';
+import { SaveErrorToast } from './components/SaveErrorToast';
+import { TaskSaveQueue } from './services/taskSaveQueue';
 import { TaskItemRow } from './components/TaskItemRow';
 import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { NotificationDrawer } from './components/NotificationDrawer';
@@ -213,6 +215,43 @@ export function App() {
   useEffect(() => {
     tasksRef.current = tasks;
   }, [tasks]);
+
+  // Lưu công việc qua hàng đợi: tự thử lại, không để dữ liệu tải lại ghi đè thay đổi chưa lưu
+  const [unsavedTasks, setUnsavedTasks] = useState<TaskItem[]>([]);
+  const [taskQueue] = useState(
+    () =>
+      new TaskSaveQueue({
+        save: async (task, logs) => {
+          await wmsDataService.saveTask(task, logs[0]);
+          for (const log of logs.slice(1)) await wmsDataService.saveTaskLog(task.id, log);
+        },
+        onFailedChange: setUnsavedTasks,
+      })
+  );
+  const taskFetchSeq = useRef({ started: 0, applied: 0 });
+  const refreshTasks = useCallback(async (): Promise<TaskItem[] | null> => {
+    const startedAt = Date.now();
+    const ticket = ++taskFetchSeq.current.started;
+    const fresh = await wmsDataService.fetchTasks();
+    // Lượt tải bắt đầu sau đã về trước: bỏ kết quả cũ hơn
+    if (ticket < taskFetchSeq.current.applied) return null;
+    taskFetchSeq.current.applied = ticket;
+    const merged = taskQueue.merge(fresh, startedAt);
+    setTasks(merged);
+    return merged;
+  }, [taskQueue]);
+  useEffect(() => {
+    const warnUnsaved = (e: BeforeUnloadEvent) => {
+      if (taskQueue.hasUnsaved()) e.preventDefault();
+    };
+    const retry = () => taskQueue.retryFailed();
+    window.addEventListener('beforeunload', warnUnsaved);
+    window.addEventListener('online', retry);
+    return () => {
+      window.removeEventListener('beforeunload', warnUnsaved);
+      window.removeEventListener('online', retry);
+    };
+  }, [taskQueue]);
 
   const trashRef = useRef(trash);
   useEffect(() => {
@@ -786,6 +825,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       const target = tasks.find((t) => t.id === taskId);
       if (target) {
         setSelectedTask(target);
+        setIsDrawerOpen(true);
       }
     });
     return () => cleanup();
@@ -844,7 +884,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       const [mems, projs, tsks, trsh, notifs, flds] = await Promise.all([
         wmsDataService.fetchMembers(),
         wmsDataService.fetchProjects(),
-        wmsDataService.fetchTasks(),
+        refreshTasks(),
         wmsDataService.fetchTrash(),
         wmsDataService.fetchNotifications(),
         wmsDataService.fetchFolders().catch(() => null),
@@ -901,7 +941,6 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
           setProjects(ensureProjectsHaveFolder(projs.map((p) => ({ ...p, status: normalizeProjectStatus(p.status) }))));
         }
       }
-      if (tsks) setTasks(tsks);
       if (trsh) setTrash(trsh);
       if (notifs && notifs.length > 0) setNotifications(notifs);
 
@@ -914,7 +953,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       setIsDbConnected(false);
       console.warn('[Supabase WMS] ⚠️ Đang chạy ở chế độ offline / local cache:', err);
     }
-  }, [handleLogout]);
+  }, [handleLogout, refreshTasks]);
 
   useEffect(() => {
     loadSupabaseData();
@@ -923,9 +962,10 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
     const unsubscribe = wmsDataService.subscribeToChanges({
       onTasksChange: async () => {
         try {
-          const freshTasks = await wmsDataService.fetchTasks();
-          if (freshTasks) setTasks(freshTasks);
-        } catch (e) {}
+          await refreshTasks();
+        } catch (e) {
+          console.warn('[Supabase WMS] Lỗi khi tải lại công việc:', e);
+        }
       },
       onProjectsChange: async () => {
         try {
@@ -952,7 +992,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
     return () => {
       unsubscribe();
     };
-  }, [loadSupabaseData]);
+  }, [loadSupabaseData, refreshTasks]);
 
   // Cơ chế tự động refresh hệ thống sau mỗi 3 giờ (chu kỳ 3h/lần theo quy chuẩn)
   useEffect(() => {
@@ -979,7 +1019,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
          document.activeElement.getAttribute('contenteditable') === 'true')
       );
 
-      if (!isDrawerActive && !isInputActive) {
+      if (!isDrawerActive && !isInputActive && !taskQueue.hasUnsaved()) {
         console.log('[App] Người dùng đang ở trạng thái rảnh rỗi. Thực hiện làm mới trang web...');
         window.location.reload();
       } else {
@@ -1445,9 +1485,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
             if (prev.some((t) => t.id === newTask.id)) return prev;
             return [newTask, ...prev];
           });
-          wmsDataService
-            .saveTask(newTask, newTask.logs?.[0])
-            .catch((e) => console.error('Supabase recurring task save error:', e));
+          taskQueue.enqueue(newTask, newTask.logs?.[0]);
           createAndDispatchNotifications(newTask, 'created', 'Hệ thống (Theo chu kỳ)');
         },
         tasksRef.current,
@@ -1673,6 +1711,32 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
     }, trigger === 'created' ? 6000 : 2500);
   };
 
+  /**
+   * Áp dụng một thay đổi lên công việc rồi đưa vào hàng đợi lưu.
+   * Việc không còn trong danh sách nhưng đang mở trong popup vẫn được lưu; không tìm thấy thì báo rõ.
+   */
+  const commitTaskChange = (
+    taskId: string,
+    build: (current: TaskItem) => TaskItem,
+    afterCommit?: (logged: TaskItem, previous: TaskItem) => void
+  ) => {
+    const current =
+      tasksRef.current.find((t) => t.id === taskId) ||
+      [selectedTask, taskToCompleteModal].find((t): t is TaskItem => t?.id === taskId);
+    if (!current) {
+      setUndoToast({ id: Date.now(), message: 'Chưa lưu được: việc không còn trong danh sách, tải lại trang rồi thử lại' });
+      return;
+    }
+    const logged = build(current);
+    const apply = (list: TaskItem[]) =>
+      list.some((t) => t.id === taskId) ? list.map((t) => (t.id === taskId ? logged : t)) : [logged, ...list];
+    tasksRef.current = apply(tasksRef.current);
+    setTasks(apply);
+    setSelectedTask((prev) => (prev?.id === taskId ? logged : prev));
+    taskQueue.enqueue(logged, logged.logs?.[0]);
+    afterCommit?.(logged, current);
+  };
+
   const handleToggleComplete = (taskId: string, authorName?: string) => {
     const actor = authorName || currentAuthUser?.name || activeProductMember?.name;
     const task = tasks.find((t) => t.id === taskId);
@@ -1684,31 +1748,27 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       return;
     }
 
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === taskId) {
-          const isComp = t.status === 'Hoàn thành';
-          const updated: TaskItem = {
-            ...t,
-            status: isComp ? 'Đang làm' : 'Hoàn thành',
-            progress: isComp ? 50 : 100,
-            updatedAt: new Date().toISOString(),
-            completedAt: isComp ? undefined : new Date().toISOString(),
-          };
-          const logged = recordTaskChanges(t, updated, actor || t.assignee);
-          if (selectedTask?.id === taskId) {
-            setSelectedTask(logged);
-          }
-          wmsDataService.saveTask(logged, logged.logs?.[0]).catch((e) => console.error('Supabase error:', e));
-          createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, { oldStatus: t.status });
-          if (!isComp) requestNextSuggestions(logged, 'completed');
-          if (!isComp && t.recurringRuleId) {
-            recurringTaskService.onTaskCompleted(t.recurringRuleId);
-          }
-          return logged;
+    commitTaskChange(
+      taskId,
+      (t) => {
+        const isComp = t.status === 'Hoàn thành';
+        const now = new Date().toISOString();
+        const updated: TaskItem = {
+          ...t,
+          status: isComp ? 'Đang làm' : 'Hoàn thành',
+          progress: isComp ? 50 : 100,
+          updatedAt: now,
+          completedAt: isComp ? undefined : now,
+        };
+        return recordTaskChanges(t, updated, actor || t.assignee);
+      },
+      (logged, t) => {
+        createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, { oldStatus: t.status });
+        if (t.status !== 'Hoàn thành') {
+          requestNextSuggestions(logged, 'completed');
+          if (t.recurringRuleId) recurringTaskService.onTaskCompleted(t.recurringRuleId);
         }
-        return t;
-      })
+      }
     );
   };
 
@@ -1723,31 +1783,25 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       return;
     }
 
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === taskId) {
-          const isComp = newStatus === 'Hoàn thành';
-          const updated: TaskItem = {
-            ...t,
-            status: newStatus,
-            progress: isComp ? 100 : (t.status === 'Hoàn thành' ? 50 : t.progress),
-            updatedAt: new Date().toISOString(),
-            completedAt: isComp ? (t.completedAt || new Date().toISOString()) : undefined,
-          };
-          const logged = recordTaskChanges(t, updated, actor || t.assignee, customNote);
-          if (selectedTask?.id === taskId) {
-            setSelectedTask(logged);
-          }
-          wmsDataService.saveTask(logged, logged.logs?.[0]).catch((e) => console.error('Supabase error:', e));
-          createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, { oldStatus: t.status, note: customNote });
-          if (isComp && t.status !== 'Hoàn thành') requestNextSuggestions(logged, 'completed');
-          if (isComp && t.recurringRuleId) {
-            recurringTaskService.onTaskCompleted(t.recurringRuleId);
-          }
-          return logged;
-        }
-        return t;
-      })
+    const isComp = newStatus === 'Hoàn thành';
+    commitTaskChange(
+      taskId,
+      (t) => {
+        const now = new Date().toISOString();
+        const updated: TaskItem = {
+          ...t,
+          status: newStatus,
+          progress: isComp ? 100 : (t.status === 'Hoàn thành' ? 50 : t.progress),
+          updatedAt: now,
+          completedAt: isComp ? (t.completedAt || now) : undefined,
+        };
+        return recordTaskChanges(t, updated, actor || t.assignee, customNote);
+      },
+      (logged, t) => {
+        createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, { oldStatus: t.status, note: customNote });
+        if (isComp && t.status !== 'Hoàn thành') requestNextSuggestions(logged, 'completed');
+        if (isComp && t.recurringRuleId) recurringTaskService.onTaskCompleted(t.recurringRuleId);
+      }
     );
   };
 
@@ -1755,35 +1809,26 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
     const actor = currentAuthUser?.name || activeProductMember?.name;
     const finalLink = normalizeUrl(resultLink);
     if (!isValidUrl(finalLink)) return;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === taskId) {
-          const updated: TaskItem = {
-            ...t,
-            status: 'Hoàn thành',
-            progress: 100,
-            resultLink: finalLink,
-            updatedAt: new Date().toISOString(),
-            completedAt: new Date().toISOString(),
-          };
-          const note = `Hoàn thành công việc kèm link: ${finalLink}`;
-          const logged = recordTaskChanges(t, updated, actor || t.assignee, note);
-          if (selectedTask?.id === taskId) {
-            setSelectedTask(logged);
-          }
-          wmsDataService.saveTask(logged, logged.logs?.[0]).catch((e) => console.error('Supabase error:', e));
-          createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, {
-            oldStatus: t.status,
-            note,
-          });
-          requestNextSuggestions(logged, 'completed');
-          if (t.recurringRuleId) {
-            recurringTaskService.onTaskCompleted(t.recurringRuleId);
-          }
-          return logged;
-        }
-        return t;
-      })
+    const note = `Hoàn thành công việc kèm link: ${finalLink}`;
+    commitTaskChange(
+      taskId,
+      (t) => {
+        const now = new Date().toISOString();
+        const updated: TaskItem = {
+          ...t,
+          status: 'Hoàn thành',
+          progress: 100,
+          resultLink: finalLink,
+          updatedAt: now,
+          completedAt: now,
+        };
+        return recordTaskChanges(t, updated, actor || t.assignee, note);
+      },
+      (logged, t) => {
+        createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, { oldStatus: t.status, note });
+        requestNextSuggestions(logged, 'completed');
+        if (t.recurringRuleId) recurringTaskService.onTaskCompleted(t.recurringRuleId);
+      }
     );
   };
 
@@ -1848,104 +1893,94 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       logs: [initLog],
     };
 
+    tasksRef.current = [newTask, ...tasksRef.current];
     setTasks((prev) => [newTask, ...prev]);
-    wmsDataService.saveTask(newTask, initLog).catch((e) => console.error('Supabase error:', e));
+    taskQueue.enqueue(newTask, initLog);
     createAndDispatchNotifications(newTask, 'created', creator);
     return newTask;
   };
 
   const handleUpdateTaskDueDate = (taskId: string, newDueDate: string, authorName?: string) => {
     const actor = authorName || currentAuthUser?.name || activeProductMember?.name;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === taskId) {
-          const oldDueDate = t.dueDate;
-          const updated: TaskItem = {
-            ...t,
-            dueDate: newDueDate,
-            updatedAt: new Date().toISOString(),
-          };
-          const rawLogged = recordTaskChanges(t, updated, actor || t.assignee);
-          const cleanLogs: TaskLogItem[] = deduplicateTaskLogs(rawLogged.logs || []);
-          const logged: TaskItem = { ...rawLogged, logs: cleanLogs };
-          if (selectedTask?.id === taskId) {
-            setSelectedTask(logged);
-          }
-          wmsDataService.saveTask(logged, logged.logs?.[0]).catch((e) => console.error('Supabase error:', e));
-          createAndDispatchNotifications(logged, 'deadline_selected', actor || logged.assignee, {
-            oldDueDate,
-            newDueDate,
-          });
-          return logged;
-        }
-        return t;
-      })
+    commitTaskChange(
+      taskId,
+      (t) => {
+        const updated: TaskItem = { ...t, dueDate: newDueDate, updatedAt: new Date().toISOString() };
+        const rawLogged = recordTaskChanges(t, updated, actor || t.assignee);
+        return { ...rawLogged, logs: deduplicateTaskLogs(rawLogged.logs || []) };
+      },
+      (logged, t) =>
+        createAndDispatchNotifications(logged, 'deadline_selected', actor || logged.assignee, {
+          oldDueDate: t.dueDate,
+          newDueDate,
+        })
     );
   };
 
   const handleSaveTask = (updatedTask: TaskItem, authorName?: string, customNote?: string) => {
     const actor = authorName || currentAuthUser?.name || activeProductMember?.name;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === updatedTask.id) {
-          const isComp = updatedTask.status === 'Hoàn thành';
-          const taskWithCompletedAt: TaskItem = {
-            ...updatedTask,
-            completedAt: isComp ? (updatedTask.completedAt || t.completedAt || new Date().toISOString()) : undefined,
-          };
-          const rawLogged = recordTaskChanges(t, taskWithCompletedAt, actor || updatedTask.assignee, customNote);
-          const cleanLogs: TaskLogItem[] = deduplicateTaskLogs(rawLogged.logs || []);
-          const logged: TaskItem = { ...rawLogged, logs: cleanLogs };
-          if (selectedTask?.id === updatedTask.id) {
-            setSelectedTask(logged);
-          }
-          wmsDataService.saveTask(logged, logged.logs?.[0]).catch((e) => console.error('Supabase error:', e));
-          if (updatedTask.status !== t.status) {
-            createAndDispatchNotifications(logged, 'status_changed', actor || logged.assignee, { oldStatus: t.status, note: customNote });
-          }
-          if (updatedTask.assignee !== t.assignee) {
-            createAndDispatchNotifications(logged, 'reassigned', actor || logged.assignee, { oldAssignee: t.assignee });
-          }
-          const hasDueDateChanged = updatedTask.dueDate !== t.dueDate;
-          if (hasDueDateChanged && updatedTask.dueDate) {
-            createAndDispatchNotifications(logged, 'deadline_selected', actor || logged.assignee, {
-              oldDueDate: t.dueDate,
-              newDueDate: updatedTask.dueDate,
-              note: customNote,
-            });
-          }
-          const hasContentChanges =
-            updatedTask.title !== t.title ||
-            updatedTask.dueDate !== t.dueDate ||
-            updatedTask.priority !== t.priority ||
-            updatedTask.resultLink !== t.resultLink ||
-            Boolean(customNote);
-
-          if (hasContentChanges && updatedTask.status === t.status && updatedTask.assignee === t.assignee && !hasDueDateChanged) {
-            const actType = customNote && (
-              updatedTask.title === t.title &&
-              updatedTask.dueDate === t.dueDate &&
-              updatedTask.priority === t.priority &&
-              updatedTask.resultLink === t.resultLink
-            ) ? 'comment' : 'updated';
-            createAndDispatchNotifications(logged, actType, actor || logged.assignee, { note: customNote });
-          }
-          if (isComp && t.status !== 'Hoàn thành') requestNextSuggestions(logged, 'completed');
-          if (isComp && t.status !== 'Hoàn thành' && t.recurringRuleId) {
-            recurringTaskService.onTaskCompleted(t.recurringRuleId);
-          }
-          return logged;
+    const isComp = updatedTask.status === 'Hoàn thành';
+    commitTaskChange(
+      updatedTask.id,
+      (t) => {
+        const taskWithCompletedAt: TaskItem = {
+          ...updatedTask,
+          completedAt: isComp ? (updatedTask.completedAt || t.completedAt || new Date().toISOString()) : undefined,
+        };
+        const rawLogged = recordTaskChanges(t, taskWithCompletedAt, actor || updatedTask.assignee, customNote);
+        return { ...rawLogged, logs: deduplicateTaskLogs(rawLogged.logs || []) };
+      },
+      (logged, t) => {
+        const by = actor || logged.assignee;
+        const hasDueDateChanged = updatedTask.dueDate !== t.dueDate;
+        if (updatedTask.status !== t.status) {
+          createAndDispatchNotifications(logged, 'status_changed', by, { oldStatus: t.status, note: customNote });
         }
-        return t;
-      })
+        if (updatedTask.assignee !== t.assignee) {
+          createAndDispatchNotifications(logged, 'reassigned', by, { oldAssignee: t.assignee });
+        }
+        if (hasDueDateChanged && updatedTask.dueDate) {
+          createAndDispatchNotifications(logged, 'deadline_selected', by, {
+            oldDueDate: t.dueDate,
+            newDueDate: updatedTask.dueDate,
+            note: customNote,
+          });
+        }
+        const hasFieldChanges =
+          updatedTask.title !== t.title ||
+          hasDueDateChanged ||
+          updatedTask.priority !== t.priority ||
+          updatedTask.resultLink !== t.resultLink;
+        if (
+          (hasFieldChanges || customNote) &&
+          updatedTask.status === t.status &&
+          updatedTask.assignee === t.assignee &&
+          !hasDueDateChanged
+        ) {
+          createAndDispatchNotifications(logged, customNote && !hasFieldChanges ? 'comment' : 'updated', by, { note: customNote });
+        }
+        if (isComp && t.status !== 'Hoàn thành') {
+          requestNextSuggestions(logged, 'completed');
+          if (t.recurringRuleId) recurringTaskService.onTaskCompleted(t.recurringRuleId);
+        }
+      }
     );
+  };
+
+  /** Xoá hỏng: cho việc hiện lại và báo lỗi, thay vì biến mất rồi tự quay lại */
+  const restoreAfterFailedDelete = (task: TaskItem) => (error: unknown) => {
+    console.error('Lỗi khi xoá công việc:', error);
+    taskQueue.undrop(task.id);
+    setTasks((prev) => (prev.some((t) => t.id === task.id) ? prev : [task, ...prev]));
+    setUndoToast({ id: Date.now(), message: `Chưa xoá được: ${task.title}` });
   };
 
   const handleDeleteTask = (taskId: string, isPermanent = false) => {
     const taskToDelete = tasks.find((t) => t.id === taskId);
     if (taskToDelete) {
+      taskQueue.drop(taskId);
       if (isPermanent) {
-        wmsDataService.deleteTaskPermanently(taskId).catch((e) => console.error('Supabase error:', e));
+        wmsDataService.deleteTaskPermanently(taskId).catch(restoreAfterFailedDelete(taskToDelete));
       } else {
         const now = new Date();
         const deletionAuthor = currentAuthUser?.name || activeProductMember?.name || 'Hệ thống';
@@ -1973,7 +2008,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
           data: taskWithLog,
         };
         setTrash((prev) => [trashItem, ...prev]);
-        wmsDataService.deleteTask(taskId, trashItem).catch((e) => console.error('Supabase error:', e));
+        wmsDataService.deleteTask(taskId, trashItem).catch(restoreAfterFailedDelete(taskToDelete));
       }
     }
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
@@ -2106,6 +2141,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
 
     if (item.type === 'task') {
       const taskData = item.data as TaskItem;
+      taskQueue.undrop(taskData.id);
       setTasks((prev) => {
         if (prev.some((t) => t.id === taskData.id)) return prev;
         return [taskData, ...prev];
@@ -3619,7 +3655,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       <NotificationToastContainer
         onOpenTask={(taskId) => {
           const t = tasks.find((item) => item.id === taskId);
-          if (t) setSelectedTask(t);
+          if (t) openTaskDetail(t);
         }}
       />
 
@@ -3674,6 +3710,7 @@ const getDefaultPerspectiveForUser = (user: MemberItem | null) => {
       />
 
       <UndoToast toast={undoToast} onDismiss={dismissUndoToast} />
+      <SaveErrorToast tasks={unsavedTasks} onRetry={() => taskQueue.retryFailed()} />
       <NextTaskSuggestions
         state={nextSuggest}
         currentUserName={currentAuthUser?.name}

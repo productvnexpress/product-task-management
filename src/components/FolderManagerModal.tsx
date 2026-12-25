@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { FolderItem, ProjectItem, TaskItem } from '../types';
 import { Folder, FolderPlus, Plus, Edit2, Trash2, X, Check, ChevronRight } from './vds/icons';
+import { useEscapeToClose } from './OverlayShell';
 
 interface FolderManagerModalProps {
   isOpen: boolean;
@@ -33,6 +34,8 @@ export const FolderManagerModal: React.FC<FolderManagerModalProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [editingParentId, setEditingParentId] = useState<string>('');
+
+  useEscapeToClose(isOpen, onClose);
 
   if (!isOpen) return null;
 

@@ -4,7 +4,8 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import { OverlayShell, useEscapeToClose } from './OverlayShell';
 import { MemberItem, TeamType } from '../types';
 import { changePassword } from '../utils/authService';
 import { workingTimeService } from '../services/workingTimeService';
@@ -86,15 +87,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   }, [isOpen, initialTab]);
 
   // ESC key handler to close modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useEscapeToClose(isOpen, onClose);
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,25 +139,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-0 bg-black/40 backdrop-blur-xs"
-            onClick={onClose}
-          />
-
-          {/* Modal Container */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="relative w-full max-w-[560px] bg-surface rounded-vds-xl shadow-sheet border border-line z-10 overflow-hidden flex flex-col font-body my-auto max-h-[90vh]"
-          >
+        <OverlayShell
+          key="profile"
+          placement="center"
+          onClose={onClose}
+          label="Hồ sơ cá nhân"
+          className="w-full max-w-[560px] rounded-vds-xl border border-line font-body my-auto max-h-[90vh]"
+        >
             {/* Header */}
             <div className="px-6 py-4 border-b border-line flex items-center justify-between bg-surface">
               <div className="flex items-center gap-3">
@@ -478,8 +459,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 </form>
               )}
             </div>
-          </motion.div>
-        </div>
+        </OverlayShell>
       )}
     </AnimatePresence>
   );

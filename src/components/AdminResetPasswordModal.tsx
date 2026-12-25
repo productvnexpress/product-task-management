@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { MemberItem } from '../types';
 import { adminResetPassword, DEFAULT_PRODUCT_PASSWORD } from '../utils/authService';
 import { KeyRound, X, Check, AlertCircle, ShieldAlert, Eye, EyeOff } from './vds/icons';
+import { useEscapeToClose } from './OverlayShell';
 
 interface AdminResetPasswordModalProps {
   isOpen: boolean;
@@ -27,6 +28,8 @@ export const AdminResetPasswordModal: React.FC<AdminResetPasswordModalProps> = (
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEscapeToClose(isOpen, onClose);
 
   if (!isOpen || !member) return null;
 

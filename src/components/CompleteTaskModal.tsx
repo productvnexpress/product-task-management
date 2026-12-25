@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { TaskItem } from '../types';
 import { CheckCircle2, X, ExternalLink, Link2, AlertCircle } from './vds/icons';
+import { useEscapeToClose } from './OverlayShell';
 import { isValidUrl, validateResultLink, normalizeUrl } from '../utils/urlValidator';
 
 interface CompleteTaskModalProps {
@@ -23,6 +24,7 @@ export const CompleteTaskModal: React.FC<CompleteTaskModalProps> = ({
 }) => {
   const [resultLink, setResultLink] = useState(task.resultLink || '');
   const [error, setError] = useState('');
+  useEscapeToClose(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -50,7 +52,7 @@ export const CompleteTaskModal: React.FC<CompleteTaskModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-fade-in">
+    <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-fade-in" onClick={onClose}>
       <div
         className="bg-surface rounded-vds-lg border border-line max-w-md w-full p-5 sm:p-6 shadow-sheet space-y-4"
         onClick={(e) => e.stopPropagation()}

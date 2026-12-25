@@ -128,8 +128,12 @@ export function updateBrowserUrl(options: {
   const currentFull = window.location.pathname + window.location.search;
   if (currentFull === newPath) return;
 
+  // Đang ở đường dẫn chi tiết (popup đang mở): thay mục lịch sử hiện tại thay vì thêm mới,
+  // để nút Back không bật lại popup vừa đóng.
+  const isLeavingDetail = /^\/(tasks|projects)\/[^/]+$/.test(window.location.pathname);
+
   try {
-    if (options.replace) {
+    if (options.replace || isLeavingDetail) {
       window.history.replaceState({ path: newPath }, '', newPath);
     } else {
       window.history.pushState({ path: newPath }, '', newPath);

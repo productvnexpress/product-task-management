@@ -4,7 +4,8 @@
  */
 
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import { OverlayShell } from './OverlayShell';
 import { ProjectItem, ProjectHistoryLog, MemberItem } from '../types';
 import { formatProjectLogTimestamp } from '../utils/projectLogUtils';
 import {
@@ -79,25 +80,13 @@ export const ProjectHistoryModal: React.FC<ProjectHistoryModalProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-hidden">
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
-            onClick={onClose}
-          />
-
-          {/* Dialog Container */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 8 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 bg-surface w-full max-w-2xl max-h-[85vh] rounded-vds-lg shadow-sheet border border-line flex flex-col overflow-hidden"
-          >
+        <OverlayShell
+          key="project-history"
+          placement="center"
+          onClose={onClose}
+          label="Lịch sử điều chỉnh dự án"
+          className="w-full max-w-2xl max-h-[85vh] rounded-vds-lg border border-line"
+        >
             {/* Modal Header */}
         <div className="px-5 py-4 bg-surface-100 border-b border-line flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -324,8 +313,7 @@ export const ProjectHistoryModal: React.FC<ProjectHistoryModalProps> = ({
             Đóng
           </button>
         </div>
-      </motion.div>
-    </div>
+        </OverlayShell>
   )}
 </AnimatePresence>
 );
